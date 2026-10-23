@@ -2,7 +2,8 @@ export type AgentPhase =
   | "planning"
   | "researching"
   | "synthesizing"
-  | "evaluating";
+  | "evaluating"
+  | "refining";
 
 export interface StepEvent {
   phase: AgentPhase;
@@ -21,10 +22,23 @@ export interface Source {
 }
 
 export interface Evaluation {
-  score: number;
+  /** False when the judge failed. Never render `score` without checking. */
+  available: boolean;
+  score: number | null;
   completeness: string;
   strengths: string[];
   gaps: string[];
+  reason?: string;
+}
+
+export interface RefinementRound {
+  round: number;
+  scoreBefore: number;
+  scoreAfter: number | null;
+  gapsTargeted: string[];
+  subQuestions: string[];
+  accepted: boolean;
+  note: string;
 }
 
 export interface ResearchResult {
@@ -32,6 +46,8 @@ export interface ResearchResult {
   report: string;
   sources: Source[];
   evaluation: Evaluation;
+  /** Optional: sessions saved before the refinement loop existed lack it. */
+  refinements?: RefinementRound[];
 }
 
 export interface ActivityItem {

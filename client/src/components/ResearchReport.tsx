@@ -34,12 +34,19 @@ export default function ResearchReport({ result, onFollowUp, isLoading }: Props)
       setFollowUp("");
     }
   };
+  // Sessions saved before the evaluator could report failure have no
+  // `available` field, so trust the score's type rather than the flag.
+  const score = typeof evaluation.score === "number" ? evaluation.score : null;
   const scoreColor =
-    evaluation.score >= 80
-      ? "#4ade80"
-      : evaluation.score >= 60
-        ? "#facc15"
-        : "#f87171";
+    score === null
+      ? "#9ca3af"
+      : score >= 80
+        ? "#4ade80"
+        : score >= 60
+          ? "#facc15"
+          : "#f87171";
+
+  const acceptedRefinements = (result.refinements ?? []).filter((r) => r.accepted);
 
   const handleMarkdownExport = () => {
     const sourcesList = sources
@@ -61,7 +68,9 @@ export default function ResearchReport({ result, onFollowUp, isLoading }: Props)
       "",
       "## Quality Evaluation",
       "",
-      `**Score:** ${evaluation.score}/100`,
+      score === null
+        ? `**Score:** unavailable — ${evaluation.reason ?? "the evaluator could not be run"}`
+        : `**Score:** ${score}/100`,
       "",
       `**Completeness:** ${evaluation.completeness}`,
       "",
@@ -129,12 +138,29 @@ export default function ResearchReport({ result, onFollowUp, isLoading }: Props)
           <h3 className="text-white font-medium text-sm">Report Quality</h3>
           <div className="flex items-baseline gap-1">
             <span className="text-2xl font-bold" style={{ color: scoreColor }}>
-              {evaluation.score}
+              {score ?? "n/a"}
             </span>
-            <span className="text-gray-500 text-sm">/100</span>
+            {score !== null && (
+              <span className="text-gray-500 text-sm">/100</span>
+            )}
           </div>
         </div>
-        <p className="text-gray-400 text-xs mb-4">{evaluation.completeness}</p>
+        <p className="text-gray-400 text-xs mb-2">{evaluation.completeness}</p>
+        {score === null && evaluation.reason && (
+          <p className="text-gray-500 text-xs mb-4 italic">
+            No score is shown because {evaluation.reason}.
+          </p>
+        )}
+        {acceptedRefinements.length > 0 && (
+          <p className="text-orange-400/80 text-xs mb-4">
+            Refined {acceptedRefinements.length}{" "}
+            {acceptedRefinements.length === 1 ? "round" : "rounds"}:{" "}
+            {acceptedRefinements
+              .map((r) => `${r.scoreBefore} → ${r.scoreAfter}`)
+              .join(", ")}{" "}
+            after researching evaluator-identified gaps.
+          </p>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <p className="text-green-400 text-xs font-semibold mb-1.5 uppercase tracking-wide">

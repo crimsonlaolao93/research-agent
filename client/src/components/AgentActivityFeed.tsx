@@ -8,13 +8,14 @@ interface Props {
   onOpenTraces: () => void;
 }
 
-const PHASE_ORDER: AgentPhase[] = ["planning", "researching", "synthesizing", "evaluating"];
+const PHASE_ORDER: AgentPhase[] = ["planning", "researching", "synthesizing", "evaluating", "refining"];
 
 const PHASE_LABEL: Record<AgentPhase, string> = {
   planning: "Planning",
   researching: "Researching",
   synthesizing: "Synthesizing",
   evaluating: "Evaluating",
+  refining: "Refining",
 };
 
 const PHASE_COLOR: Record<AgentPhase, string> = {
@@ -22,6 +23,7 @@ const PHASE_COLOR: Record<AgentPhase, string> = {
   researching: "text-blue-400",
   synthesizing: "text-green-400",
   evaluating: "text-yellow-400",
+  refining: "text-orange-400",
 };
 
 const PHASE_BAR: Record<AgentPhase, string> = {
@@ -29,6 +31,7 @@ const PHASE_BAR: Record<AgentPhase, string> = {
   researching: "bg-blue-500",
   synthesizing: "bg-green-500",
   evaluating: "bg-yellow-500",
+  refining: "bg-orange-500",
 };
 
 function fmtLatency(ms: number) {

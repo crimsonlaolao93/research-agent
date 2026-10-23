@@ -1,0 +1,9 @@
+{
+  "name": "agent-patterns",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A ladder from a plain LLM API call up to ReAct and plan-and-execute agents.",
+  "scripts": {
+    "start": "tsx src/index.ts"
+  }
+}

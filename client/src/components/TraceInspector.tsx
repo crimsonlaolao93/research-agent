@@ -11,6 +11,7 @@ const PHASE_BADGE: Record<string, string> = {
   researching: "bg-blue-900 text-blue-300 border-blue-700",
   synthesizing: "bg-green-900 text-green-300 border-green-700",
   evaluating: "bg-yellow-900 text-yellow-300 border-yellow-700",
+  refining: "bg-orange-900 text-orange-300 border-orange-700",
 };
 
 const ROLE_BADGE: Record<string, string> = {

@@ -26,10 +26,41 @@ User query
                ▼
         ┌─────────────┐
         │  Evaluator  │  Scores the report and identifies strengths / gaps
-        └─────────────┘
+        └──────┬──────┘
+               │
+               │  score < QUALITY_THRESHOLD?
+               │  feed the named gaps back to the Planner
+               └───────────────┐
+                               │ (at most MAX_REFINEMENT_ROUNDS times)
+                               ▼
+                        back to Planner
 ```
 
-Sub-questions are researched in parallel with `Promise.all`, so total research time scales with the slowest sub-question rather than the sum of all of them. Progress is streamed to the browser in real time via **Server-Sent Events (SSE)** — agent steps, web searches, and report tokens all arrive as they happen.
+Sub-questions are researched in parallel with `Promise.allSettled`, so total research time scales with the slowest sub-question rather than the sum of all of them — and a single failed sub-question costs one finding rather than the whole report. Progress is streamed to the browser in real time via **Server-Sent Events (SSE)** — agent steps, web searches, and report tokens all arrive as they happen.
+
+### Refinement loop
+
+The evaluator is a control signal, not just a dashboard number. When a report
+scores below `QUALITY_THRESHOLD`, the gaps it named are fed back into the
+planner, which turns each one into a targeted sub-question. Those are
+researched, the report is re-synthesized from the original plus the new
+findings, and the result is re-evaluated.
+
+Three things keep the loop honest:
+
+- **A round ceiling** (`MAX_REFINEMENT_ROUNDS`, default 1). Each round costs a
+  planner call, N researcher loops, a synthesis and an evaluation — easily more
+  than the original run.
+- **A regression guard.** A revision is kept only if it scores *higher* than the
+  report it replaced. Rewrites can lose information, and longer is not better.
+  A discarded revision is still recorded in `refinements` with its score.
+- **No gating on an untrusted score.** If the evaluator fails or returns
+  unparseable output, it reports `available: false` rather than a plausible
+  default, and the loop is skipped instead of running against a made-up number.
+
+Each run returns a `refinements` array describing every round attempted — the
+gaps targeted, the sub-questions generated, the before/after scores, and whether
+the revision was kept.
 
 ## Features
 
@@ -49,7 +80,7 @@ Completed research sessions are saved to browser `localStorage` automatically. T
 
 A follow-up input below each report lets you ask a related question. The agent receives the existing report as context and focuses its new research on aspects not already covered, then merges the new findings into an updated report.
 
-### Report export
+### Report export`
 
 Three download options appear above every completed report:
 
@@ -84,15 +115,15 @@ The query input shows 3 example prompts picked at random on each page load from 
 
 ## Tech stack
 
-| Layer      | Technology                                               |
-| ---------- | -------------------------------------------------------- |
-| Frontend   | React 18, TypeScript, Vite, Tailwind CSS                 |
-| Backend    | Node.js, Express, TypeScript, tsx                        |
-| LLM        | DeepSeek (`deepseek-chat`) via OpenAI-compatible API     |
+| Layer      | Technology                                                           |
+| ---------- | -------------------------------------------------------------------- |
+| Frontend   | React 18, TypeScript, Vite, Tailwind CSS                             |
+| Backend    | Node.js, Express, TypeScript, tsx                                    |
+| LLM        | DeepSeek (`deepseek-chat`) via OpenAI-compatible API                 |
 | Embeddings | HuggingFace Inference API (`sentence-transformers/all-MiniLM-L6-v2`) |
-| Vector DB  | pgvector (PostgreSQL) with in-memory fallback            |
-| Search     | Tavily Web Search API                                    |
-| Streaming  | Server-Sent Events (SSE)                                 |
+| Vector DB  | pgvector (PostgreSQL) with in-memory fallback                        |
+| Search     | Tavily Web Search API                                                |
+| Streaming  | Server-Sent Events (SSE)                                             |
 
 ## Getting started
 
@@ -127,6 +158,13 @@ HF_TOKEN=your-huggingface-token
 # Without this, an in-memory store is used (documents lost on restart).
 # DATABASE_URL=postgresql://user:password@localhost:5432/research_agent
 PORT=3001
+
+# Optional — refinement loop tuning.
+# A report scoring below QUALITY_THRESHOLD is sent back for another round
+# targeting the evaluator's gaps. 80 is a placeholder, not a calibrated
+# number: calibrating it needs an eval set with known-good answers.
+# QUALITY_THRESHOLD=80
+# MAX_REFINEMENT_ROUNDS=1
 ```
 
 ### Running locally
@@ -270,5 +308,5 @@ npm start
 
 - **Document persistence** — without `DATABASE_URL`, the in-memory vector store loses all uploaded documents on server restart. Add a Railway Postgres database (see deployment instructions) to persist documents across redeploys.
 - **Session history** — stored in browser `localStorage` only; not synced across devices or users.
-- **Self-evaluated quality score** — the evaluator uses the same model that wrote the report. Scores are optimistic by nature and should be treated as a rough guide rather than a reliable quality signal.
+- **Self-evaluated quality score** — the evaluator uses the same model that wrote the report, with no reference answers and no calibration against a labelled set. In testing it returned 100/100 for straightforward queries, so it is optimistic to the point of being unable to distinguish a good report from an excellent one. Because the refinement loop gates on this score, an uncalibrated judge means refinement rarely triggers. Treat the score as a rough guide, and treat `QUALITY_THRESHOLD` as a knob rather than a measurement until there is an eval set behind it.
 - **No authentication** — anyone with the URL can use your API keys. Add an auth layer before sharing the deployment publicly.

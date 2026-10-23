@@ -20,7 +20,8 @@ function timeAgo(iso: string): string {
   return `${days}d ago`;
 }
 
-function scoreColor(score: number) {
+function scoreColor(score: number | null) {
+  if (score === null) return "text-gray-500";
   if (score >= 80) return "text-green-400";
   if (score >= 60) return "text-yellow-400";
   return "text-red-400";
@@ -84,9 +85,11 @@ export default function SessionHistory({ sessions, onRestore, onDelete, onClearA
                 {/* Score badge */}
                 <div className="shrink-0 text-center mt-0.5">
                   <span className={`text-sm font-bold ${scoreColor(session.result.evaluation.score)}`}>
-                    {session.result.evaluation.score}
+                    {session.result.evaluation.score ?? "n/a"}
                   </span>
-                  <p className="text-gray-700 text-xs leading-none">/100</p>
+                  {session.result.evaluation.score !== null && (
+                    <p className="text-gray-700 text-xs leading-none">/100</p>
+                  )}
                 </div>
 
                 {/* Query + meta */}

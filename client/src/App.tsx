@@ -107,6 +107,11 @@ export default function App() {
             case "report_chunk":
               setStreamingReport((prev) => prev + (data as { text: string }).text);
               break;
+            // A refinement round re-synthesizes the report, so the previous
+            // stream has to be cleared or the two would concatenate.
+            case "report_restart":
+              setStreamingReport("");
+              break;
             case "trace":
               finalTraces = [...finalTraces, data as TraceEntry];
               setTraces((prev) => [...prev, data as TraceEntry]);
