@@ -207,26 +207,48 @@ multiply the failure modes above. Exhaust single-loop options first.
 ## How this maps onto your research-agent
 
 The pipeline in [`../server/src/routes/research.ts`](../server/src/routes/research.ts)
-is **plan-and-execute with the plan shape fixed in code**:
+is **plan-and-execute with the plan shape fixed in code, plus a replan step**:
 
-| your code                                     | pattern here                                                                   |
-| --------------------------------------------- | ------------------------------------------------------------------------------ |
-| `planResearch()` → sub-questions              | the planner in 04, but the step _count_ is free while the step _kind_ is fixed |
-| `researchSubQuestion()` × N in `Promise.all`  | parallel executors, each with its own tool loop                                |
-| its `for (let i = 0; i < 5; i++)` search loop | **exactly** `runAgentLoop` — the step ceiling is your `i < 5`                  |
-| `synthesizeReport()`                          | the synthesis call in 04                                                       |
-| `evaluateReport()`                            | a reflection step this project does not cover                                  |
+| your code                                            | pattern here                                                                   |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `planResearch()` → sub-questions                     | the planner in 04, but the step _count_ is free while the step _kind_ is fixed |
+| `researchSubQuestion()` × N in `Promise.allSettled`  | parallel executors, each with its own tool loop                                |
+| its `for (let i = 0; i < 5; i++)` search loop        | **exactly** `runAgentLoop` — the step ceiling is your `i < 5`                  |
+| `synthesizeReport()`                                 | the synthesis call in 04                                                       |
+| `evaluateReport()`                                   | a reflection step — and, since it feeds the planner, the grader half of a replan |
+| the `MAX_REFINEMENT_ROUNDS` loop around all four     | **the replan step from 04**, gated on the evaluator's score                    |
 
 Hardcoding the plan to four phases is often the right trade: predictable cost,
-predictable latency, and you can debug one phase at a time. What you gave up is
-adaptivity — if the planner's sub-questions turn out to be wrong, nothing
-revises them, because there is no replan step. That is the one idea from
-pattern 04 worth porting: between `researchSubQuestion` and `synthesizeReport`,
-ask whether the findings justify a second round of sub-questions. Your
-`evaluateReport` already computes something close to the signal needed to
-decide.
+predictable latency, and you can debug one phase at a time. What a fixed plan
+normally gives up is adaptivity — if the planner's sub-questions turn out to be
+wrong, nothing revises them. **This project now closes that loop**: when the
+evaluator scores a report below `QUALITY_THRESHOLD`, the gaps it named go back
+to `planResearch()` as targeted sub-questions, those are researched, and the
+report is re-synthesized and re-scored. That is pattern 04's replan step, with
+the evaluator as the signal.
 
-Two other gaps worth knowing about, both visible in pattern 02:
+It is worth reading [`research.ts`](../server/src/routes/research.ts) for the
+three guards on that loop, because they are the same _class_ of guard as
+pattern 02's and show what the ideas look like one level up:
+
+- **A round ceiling** (`MAX_REFINEMENT_ROUNDS`) — the step ceiling again, but
+  each "step" is now a whole planner/research/synthesis/evaluation pass, so it
+  defaults to 1.
+- **A regression guard** — a revision is kept only if it _scores higher_ than
+  the report it replaced. A loop driven by a grader needs protection against
+  the grader's own noise; a rewrite that loses information is the failure mode
+  pattern 04 cannot see.
+- **No gating on an untrusted score** — if the judge errors or returns
+  unparseable output it reports `available: false`, and the loop is skipped
+  rather than run against a fabricated number. Compare `runTool` returning tool
+  errors as text: both refuse to invent data the model will then reason from.
+
+The honest caveat, documented in the main README: the judge is the same model
+that wrote the report, uncalibrated, and optimistic enough that in practice the
+loop rarely fires. The wiring is right; the signal is the weak part.
+
+Two gaps in the inner loop are still worth knowing about, both visible in
+pattern 02:
 
 - Your researcher loop breaks on `finish_reason !== "tool_calls"` and otherwise
   runs out of iterations silently. Pattern 02's forced-final-answer branch
@@ -241,7 +263,8 @@ Worth knowing they exist, in rough order of how soon you will want them:
 - **Streaming** — these loops block until each step finishes. Your SSE `emit()`
   is the right shape for this already.
 - **Reflection / self-critique** — a step that grades the output and loops
-  back. Your `evaluateReport` is one, without the loop-back.
+  back. Your `evaluateReport` plus the `MAX_REFINEMENT_ROUNDS` loop is one; the
+  patterns here stop at a single pass.
 - **Memory beyond the message array** — summarising old turns, or retrieving
   them from a vector store. You already have the pgvector half of this.
 - **Human-in-the-loop approval** — the real reason to want a plan as data.

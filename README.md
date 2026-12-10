@@ -70,17 +70,17 @@ The synthesizer streams its output token-by-token. The report appears word-by-wo
 
 ### Knowledge base (RAG)
 
-Upload `.txt`, `.md`, or `.pdf` files (up to 10 MB each) to a collapsible **Knowledge Base** panel. Documents are chunked, embedded using `sentence-transformers/all-MiniLM-L6-v2` via the HuggingFace Inference API, and stored in a vector store. On the next research query the top-5 most relevant passages are retrieved and injected into the synthesizer prompt as primary sources. Requires a `HF_TOKEN` environment variable (free HuggingFace account).
+Upload `.txt`, `.md`, or `.pdf` files (up to 10 MB each) to a collapsible **Knowledge Base** panel. Documents are chunked, embedded using `sentence-transformers/all-MiniLM-L6-v2` via the HuggingFace Inference API, and stored in a vector store. On the next research query the top-5 most relevant passages — those scoring at or above a cosine similarity of 0.25, so an unrelated query retrieves nothing rather than noise — are retrieved and injected into the synthesizer prompt as primary sources. Requires a `HF_TOKEN` environment variable (free HuggingFace account).
 
 ### Session history
 
-Completed research sessions are saved to browser `localStorage` automatically. The **History** button in the header opens a panel listing all past sessions. Clicking any session restores its report and traces instantly without re-running the pipeline.
+Completed research sessions are saved to browser `localStorage` automatically. The **History** button in the header opens a panel listing the 10 most recent sessions (older ones are dropped as new runs complete). Clicking any session restores its report and traces instantly without re-running the pipeline. Individual sessions can be deleted, or the whole history cleared, from the same panel.
 
 ### Follow-up queries
 
 A follow-up input below each report lets you ask a related question. The agent receives the existing report as context and focuses its new research on aspects not already covered, then merges the new findings into an updated report.
 
-### Report export`
+### Report export
 
 Three download options appear above every completed report:
 
@@ -149,15 +149,19 @@ npm install
 cp .env.example .env
 ```
 
+Then fill in the three required keys. `.env.example` lists every variable the
+server reads:
+
 ```env
 DEEPSEEK_API_KEY=your-deepseek-api-key
 TAVILY_API_KEY=your-tavily-api-key
 HF_TOKEN=your-huggingface-token
 
+PORT=3001
+
 # Optional — enables persistent vector storage via pgvector.
 # Without this, an in-memory store is used (documents lost on restart).
 # DATABASE_URL=postgresql://user:password@localhost:5432/research_agent
-PORT=3001
 
 # Optional — refinement loop tuning.
 # A report scoring below QUALITY_THRESHOLD is sent back for another round
@@ -165,7 +169,15 @@ PORT=3001
 # number: calibrating it needs an eval set with known-good answers.
 # QUALITY_THRESHOLD=80
 # MAX_REFINEMENT_ROUNDS=1
+
+# Optional — override the allowed CORS origin. Defaults to the Vite dev
+# server (http://localhost:5173) in development, and to same-origin — no
+# CORS at all — when NODE_ENV=production.
+# CORS_ORIGIN=http://localhost:5173
 ```
+
+Without `HF_TOKEN` the app still runs: the Knowledge Base panel reports itself
+unavailable, uploads return `503`, and research proceeds without RAG.
 
 ### Running locally
 
@@ -183,9 +195,13 @@ Starts both servers concurrently:
 ```
 research-agent/
 ├── railway.toml             # Railway deployment config
+├── sample-document.md       # Sample file for trying out the Knowledge Base
 ├── client/                  # React frontend
+│   ├── index.html
 │   └── src/
+│       ├── main.tsx         # React entry point
 │       ├── App.tsx          # SSE connection, state management, streaming report
+│       ├── index.css        # Tailwind entry + print styles
 │       ├── components/
 │       │   ├── ResearchInput.tsx     # Query input + randomised example prompts
 │       │   ├── AgentActivityFeed.tsx # Live activity log + run metrics panel
@@ -196,25 +212,53 @@ research-agent/
 │       ├── hooks/
 │       │   └── useSessionHistory.ts  # localStorage persistence for sessions
 │       └── types/
-└── server/                  # Express backend
-    └── src/
-        ├── index.ts         # Server entry point, static file serving in production
-        ├── routes/
-        │   ├── research.ts  # SSE endpoint — orchestrates the pipeline
-        │   └── documents.ts # Document upload, listing, and deletion endpoints
-        ├── agents/
-        │   ├── planner.ts      # Decomposes query into sub-questions
-        │   ├── researcher.ts   # Web search tool-use loop per sub-question
-        │   ├── synthesizer.ts  # Streams report tokens, merges findings
-        │   └── evaluator.ts    # Scores and critiques the report
-        ├── lib/
-        │   ├── db.ts           # pg Pool + initDb() — schema creation for pgvector
-        │   ├── vectorStore.ts  # Dual-backend: pgvector (DATABASE_URL) or in-memory fallback
-        │   ├── embeddings.ts   # HuggingFace Inference API embeddings
-        │   └── chunker.ts      # Document text chunking for ingestion
-        └── tools/
-            └── search.ts    # Tavily web search wrapper
+│           └── index.ts     # Shared client types (mirrors the server's)
+├── server/                  # Express backend
+│   └── src/
+│       ├── index.ts         # Server entry point, static file serving in production
+│       ├── env.ts           # Loads ../.env before anything reads process.env
+│       ├── routes/
+│       │   ├── research.ts  # SSE endpoint — orchestrates the pipeline and refinement loop
+│       │   └── documents.ts # Document upload, listing, and deletion endpoints
+│       ├── agents/
+│       │   ├── planner.ts      # Decomposes query into sub-questions; also turns gaps into follow-ups
+│       │   ├── researcher.ts   # Web search tool-use loop per sub-question (max 5 iterations)
+│       │   ├── synthesizer.ts  # Streams report tokens, merges findings
+│       │   └── evaluator.ts    # Scores and critiques the report
+│       ├── lib/
+│       │   ├── db.ts           # pg Pool + initDb() — schema creation for pgvector
+│       │   ├── vectorStore.ts  # Dual-backend: pgvector (DATABASE_URL) or in-memory fallback
+│       │   ├── embeddings.ts   # HuggingFace Inference API embeddings
+│       │   └── chunker.ts      # Document text chunking for ingestion
+│       ├── tools/
+│       │   └── search.ts    # Tavily web search wrapper
+│       └── types/
+│           └── index.ts     # Shared server types
+└── agent-patterns/          # Standalone teaching ladder — see its own README
+    └── src/                 # 00-plain-call → 05-compare, runnable with npx tsx
 ```
+
+## Agent patterns
+
+[`agent-patterns/`](agent-patterns/) is a standalone, runnable ladder of five
+implementations — a plain API call, a single tool call, the agent loop, ReAct,
+and plan-and-execute — that builds up to the architecture this project uses, and
+closes by mapping each pattern onto the pipeline above. It has
+[its own README](agent-patterns/README.md).
+
+It shares this repo's `.env` and hoisted `node_modules`, so there is nothing
+extra to install:
+
+```bash
+npx tsx agent-patterns/src/index.ts            # list the patterns
+npx tsx agent-patterns/src/index.ts 02         # run one
+npx tsx agent-patterns/src/index.ts all        # walk the whole ladder
+
+OFFLINE=1 npx tsx agent-patterns/src/index.ts 02   # fixture search, no Tavily calls
+```
+
+Nothing in `server/` or `client/` imports it, and it is not part of the
+production build.
 
 ## API
 
@@ -222,16 +266,36 @@ research-agent/
 
 Body: `{ "query": string, "previousReport"?: string }`
 
+`previousReport` is what makes a query a follow-up: the planner targets aspects
+it does not already cover, and the synthesizer extends it rather than starting
+over.
+
 Returns an SSE stream. Events:
 
-| Event          | Payload                                                                      | Description                                  |
-| -------------- | ---------------------------------------------------------------------------- | -------------------------------------------- |
-| `step`         | `{ phase, message }`                                                         | Agent phase update                           |
-| `search`       | `{ query, subQuestion }`                                                     | A web search was issued                      |
-| `report_chunk` | `{ text }`                                                                   | A token chunk from the streaming synthesizer |
-| `trace`        | `{ phase, label, messages, response, inputTokens, outputTokens, latencyMs }` | Raw LLM call data                            |
-| `result`       | `{ query, report, sources, evaluation }`                                     | Final assembled report                       |
-| `error`        | `{ message }`                                                                | Pipeline error                               |
+| Event            | Payload                                                                      | Description                                             |
+| ---------------- | ---------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `step`           | `{ phase, message }`                                                         | Agent phase update                                      |
+| `search`         | `{ query, subQuestion }`                                                     | A web search was issued                                 |
+| `report_chunk`   | `{ text }`                                                                   | A token chunk from the streaming synthesizer            |
+| `report_restart` | `{ round, restored? }`                                                       | Discard buffered chunks — a new report is about to stream |
+| `trace`          | `{ phase, label, messages, response, inputTokens, outputTokens, latencyMs }` | Raw LLM call data                                       |
+| `result`         | `{ query, report, sources, evaluation, refinements }`                        | Final assembled report                                  |
+| `error`          | `{ message }`                                                                | Pipeline error                                          |
+
+`phase` is one of `planning`, `researching`, `synthesizing`, `evaluating`, or
+`refining`.
+
+**`report_restart` matters for any client that accumulates `report_chunk`
+deltas.** A refinement round re-synthesizes the whole report, so without
+clearing the buffer first the two versions concatenate. It is emitted with
+`restored: true` when a revision was discarded by the regression guard and the
+previous report is being re-streamed so the view matches the final `result`.
+
+### `GET /api/research?q=<query>`
+
+The same pipeline and the same SSE stream, for direct URL access and
+`EventSource` clients. No follow-up support — use `POST` to pass
+`previousReport`. Returns `400` if `q` is missing.
 
 ### `GET /api/documents`
 
@@ -244,6 +308,11 @@ Multipart form upload (`file` field). Accepts `.txt`, `.md`, `.pdf` up to 10 MB.
 ### `DELETE /api/documents/:id`
 
 Removes a document and all its chunks from the vector store.
+
+### `GET /health`
+
+Returns `{ "status": "ok" }`. Used as the Railway healthcheck path (see
+`railway.toml`) — if you change this route, change that too.
 
 ## Deployment
 
@@ -276,7 +345,7 @@ NODE_ENV           = production
 
 > `PORT` is set automatically by Railway — do not add it manually.
 
-**4a. (Recommended) Add a Postgres database for persistent document storage**
+**4. (Recommended) Add a Postgres database for persistent document storage**
 
 In your Railway project dashboard click **+ New** → **Database** → **Add PostgreSQL**. Railway automatically sets `DATABASE_URL` in your service's environment. The server will detect it and:
 
@@ -286,7 +355,7 @@ In your Railway project dashboard click **+ New** → **Database** → **Add Pos
 
 Without this step, uploaded documents are stored in memory and lost on each redeploy. No code changes are needed — the app switches backends automatically based on whether `DATABASE_URL` is present.
 
-**4. Deploy**
+**5. Deploy**
 
 Railway builds and deploys on every push to `main`. The build runs `npm install && npm run build` (compiles TypeScript and bundles React), then starts the server with `npm start`. Your app will be live at a `*.railway.app` URL.
 
